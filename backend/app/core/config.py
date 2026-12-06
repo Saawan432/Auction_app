@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     # Payment Provider
     PAYMENT_PROVIDER: str = "mock_sandbox"
     PAYMENT_WEBHOOK_SECRET: str = "whsec_mock_secret_replace_in_prod"
+    RAZORPAY_KEY_ID: str = ""
+    RAZORPAY_KEY_SECRET: str = ""
+    RAZORPAY_WEBHOOK_SECRET: str = ""
     ENABLE_BID_DEPOSITS: bool = False
     ENABLE_ESCROW: bool = False
     ENABLE_AUTO_CHARGING: bool = False

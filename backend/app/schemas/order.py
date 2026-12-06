@@ -29,10 +29,18 @@ class PaymentResponse(BaseModel):
     order_id: str
     provider: str
     provider_payment_id: Optional[str] = None
+    razorpay_order_id: Optional[str] = None
+    razorpay_key_id: Optional[str] = None
     amount: Decimal
     currency: str
     status: str
     created_at: datetime
+
+
+class RazorpayVerifyRequest(BaseModel):
+    razorpay_order_id: str = Field(min_length=3, max_length=128)
+    razorpay_payment_id: str = Field(min_length=3, max_length=128)
+    razorpay_signature: str = Field(min_length=8, max_length=256)
 
 
 class OrderResponse(BaseModel):

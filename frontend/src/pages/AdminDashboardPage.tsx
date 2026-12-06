@@ -39,6 +39,15 @@ export const AdminDashboardPage: React.FC = () => {
     },
   });
 
+  const reportMutation = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: 'resolved' | 'dismissed' }) =>
+      adminApi.resolveReport(id, status, `Marked ${status} by admin`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-reports'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-stats'] });
+    },
+  });
+
   const stats = statsQuery.data;
 
   return (
@@ -206,8 +215,31 @@ export const AdminDashboardPage: React.FC = () => {
             {reportsQuery.data?.length === 0 && <p className="text-sm text-slate-500">No user reports.</p>}
             {reportsQuery.data?.map((rep) => (
               <div key={String(rep.id)} className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                <p className="font-bold text-slate-900 dark:text-white">{String(rep.reason)}</p>
-                <p className="text-xs text-slate-500">Status: {String(rep.status)} • {String(rep.details)}</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold text-slate-900 dark:text-white">{String(rep.reason)}</p>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold uppercase dark:bg-slate-800">
+                    {String(rep.status)}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">{String(rep.details)}</p>
+                {rep.status === 'open' && (
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => reportMutation.mutate({ id: String(rep.id), status: 'resolved' })}
+                      className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
+                    >
+                      Resolve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => reportMutation.mutate({ id: String(rep.id), status: 'dismissed' })}
+                      className="rounded-xl bg-slate-600 px-3 py-1.5 text-xs font-semibold text-white"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>

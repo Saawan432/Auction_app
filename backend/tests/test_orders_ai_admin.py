@@ -129,3 +129,90 @@ def test_ai_services_and_websocket_sync(client, seeded_users_and_auction):
         ws.send_text("ping")
         pong = ws.receive_json()
         assert pong["type"] == "pong"
+
+    # Marketplace & user notification WebSockets
+    with client.websocket_connect("/api/v1/ws/marketplace") as mws:
+        mhello = mws.receive_json()
+        assert mhello["type"] == "connected"
+        assert mhello["channel"] == "marketplace"
+        mws.send_text("ping")
+        assert mws.receive_json()["type"] == "pong"
+
+    buyer_token = login_helper(client, "buyer1@example.com", "BuyerPass123!")
+    with client.websocket_connect(f"/api/v1/ws/notifications?token={buyer_token}") as nws:
+        nhello = nws.receive_json()
+        assert nhello["type"] == "connected"
+        assert nhello["channel"] == "notifications"
+        nws.send_text("ping")
+        assert nws.receive_json()["type"] == "pong"
+
+
+def test_razorpay_checkout_and_signature_verification(client, db_session, seeded_users_and_auction, monkeypatch):
+    import hashlib
+    import hmac
+    from datetime import datetime, timedelta, timezone
+    from app.core.config import settings
+    from app.models.order import Order, OrderStatus
+    from app.services.payment_service import RazorpayPaymentProvider
+
+    monkeypatch.setattr(settings, "PAYMENT_PROVIDER", "razorpay")
+    monkeypatch.setattr(settings, "RAZORPAY_KEY_ID", "rzp_test_123456")
+    monkeypatch.setattr(settings, "RAZORPAY_KEY_SECRET", "rzp_secret_test_abc")
+
+    class FakeResp:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"id": "order_rzp_mock_001", "amount": 150000, "currency": "INR"}
+
+    monkeypatch.setattr("app.services.payment_service.httpx.post", lambda *args, **kwargs: FakeResp())
+
+    buyer = seeded_users_and_auction["buyer1"]
+    seller = seeded_users_and_auction["seller"]
+    auction = seeded_users_and_auction["auction"]
+    order = Order(
+        auction_id=auction.id,
+        buyer_id=buyer.id,
+        seller_id=seller.id,
+        amount=1500,
+        currency="INR",
+        status=OrderStatus.PENDING_PAYMENT.value,
+        payment_deadline=datetime.now(timezone.utc) + timedelta(hours=24),
+    )
+    db_session.add(order)
+    db_session.commit()
+
+    buyer_token = login_helper(client, "buyer1@example.com", "BuyerPass123!")
+    headers = {"Authorization": f"Bearer {buyer_token}"}
+
+    chk = client.post(
+        f"/api/v1/orders/{order.id}/checkout",
+        headers=headers,
+        json={"shipping_address": "100 Residency Rd, Bengaluru", "idempotency_key": "rzp-chk-1"},
+    )
+    assert chk.status_code == 200
+    body = chk.json()
+    assert body["provider"] == "razorpay"
+    assert body["razorpay_order_id"] == "order_rzp_mock_001"
+    assert body["razorpay_key_id"] == "rzp_test_123456"
+
+    rzp_pay_id = "pay_rzp_mock_999"
+    sig = hmac.new(
+        b"rzp_secret_test_abc",
+        f"order_rzp_mock_001|{rzp_pay_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    assert RazorpayPaymentProvider().verify_checkout_signature("order_rzp_mock_001", rzp_pay_id, sig) is True
+
+    ver = client.post(
+        f"/api/v1/orders/{order.id}/razorpay-verify",
+        headers=headers,
+        json={
+            "razorpay_order_id": "order_rzp_mock_001",
+            "razorpay_payment_id": rzp_pay_id,
+            "razorpay_signature": sig,
+        },
+    )
+    assert ver.status_code == 200
+    assert ver.json()["status"] == "paid"

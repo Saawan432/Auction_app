@@ -24,6 +24,9 @@ import { SellerDashboardPage } from '@/pages/SellerDashboardPage';
 import { AdminDashboardPage } from '@/pages/AdminDashboardPage';
 import { NotificationsPage } from '@/pages/NotificationsPage';
 import { ProfilePage } from '@/pages/ProfilePage';
+import { VerifyEmailPage } from '@/pages/VerifyEmailPage';
+import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage';
+import { useNotificationsWebSocket } from '@/hooks/useLiveSockets';
 import { useAuthStore } from '@/store/useAuthStore';
 
 setupIonicReact({ mode: 'ios' });
@@ -39,6 +42,7 @@ const queryClient = new QueryClient({
 
 const AppRoutes: React.FC = () => {
   const user = useAuthStore((s) => s.user);
+  useNotificationsWebSocket();
 
   return (
     <IonTabs>
@@ -47,6 +51,8 @@ const AppRoutes: React.FC = () => {
         <Route exact path="/auctions/:id" component={AuctionDetailPage} />
         <Route exact path="/login" component={LoginPage} />
         <Route exact path="/register" component={RegisterPage} />
+        <Route exact path="/verify-email" component={VerifyEmailPage} />
+        <Route exact path="/forgot-password" component={ForgotPasswordPage} />
         <Route
           exact
           path="/watchlist"
@@ -86,6 +92,7 @@ const AppRoutes: React.FC = () => {
         <Route exact path="/">
           <Redirect to="/marketplace" />
         </Route>
+        <Route render={() => <Redirect to="/marketplace" />} />
       </IonRouterOutlet>
 
       <IonTabBar slot="bottom" className="md:hidden border-t border-slate-200 dark:border-slate-800">

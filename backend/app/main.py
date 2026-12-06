@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.core.logging import setup_logging
 from app.core.redis_client import cache_client
+from app.core.security import decode_token
 from app.services.bidding_engine import BiddingEngine
 from app.tasks.reconciler import run_auction_reconciler
 from app.utils.seed import seed_database
@@ -110,3 +111,55 @@ async def auction_websocket(websocket: WebSocket, auction_id: str):
         await ws_manager.disconnect(auction_id, websocket)
     except Exception:
         await ws_manager.disconnect(auction_id, websocket)
+
+
+@app.websocket(f"{settings.API_V1_PREFIX}/ws/marketplace")
+async def marketplace_websocket(websocket: WebSocket):
+    room_key = "__marketplace__"
+    await ws_manager.connect(room_key, websocket)
+    try:
+        await websocket.send_json(
+            {
+                "type": "connected",
+                "channel": "marketplace",
+                "server_time": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        while True:
+            msg = await websocket.receive_text()
+            if msg == "ping":
+                await websocket.send_json({"type": "pong", "server_time": datetime.now(timezone.utc).isoformat()})
+    except WebSocketDisconnect:
+        await ws_manager.disconnect(room_key, websocket)
+    except Exception:
+        await ws_manager.disconnect(room_key, websocket)
+
+
+@app.websocket(f"{settings.API_V1_PREFIX}/ws/notifications")
+async def notifications_websocket(websocket: WebSocket):
+    token = websocket.query_params.get("token", "")
+    payload = decode_token(token) if token else None
+    if not payload or payload.get("type") != "access" or not payload.get("sub"):
+        await websocket.close(code=4001)
+        return
+
+    user_id = str(payload["sub"])
+    room_key = f"__user__:{user_id}"
+    await ws_manager.connect(room_key, websocket)
+    try:
+        await websocket.send_json(
+            {
+                "type": "connected",
+                "channel": "notifications",
+                "user_id": user_id,
+                "server_time": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+        while True:
+            msg = await websocket.receive_text()
+            if msg == "ping":
+                await websocket.send_json({"type": "pong", "server_time": datetime.now(timezone.utc).isoformat()})
+    except WebSocketDisconnect:
+        await ws_manager.disconnect(room_key, websocket)
+    except Exception:
+        await ws_manager.disconnect(room_key, websocket)

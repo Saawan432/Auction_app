@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, Optional
 
+import httpx
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -64,8 +65,107 @@ class MockSandboxPaymentProvider(PaymentProvider):
         }
 
 
+class RazorpayPaymentProvider(PaymentProvider):
+    """
+    Razorpay payment gateway integration using Razorpay Orders & Refunds REST APIs.
+    """
+
+    name = "razorpay"
+    base_url = "https://api.razorpay.com/v1"
+
+    def create_checkout(self, order: Order, idempotency_key: Optional[str]) -> Dict[str, Any]:
+        amount_paise = int((order.amount * Decimal("100")).quantize(Decimal("1")))
+        payload = {
+            "amount": amount_paise,
+            "currency": order.currency or "INR",
+            "receipt": order.id[:40],
+            "notes": {
+                "order_id": order.id,
+                "auction_id": order.auction_id,
+                "buyer_id": order.buyer_id,
+            },
+        }
+        try:
+            resp = httpx.post(
+                f"{self.base_url}/orders",
+                auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET),
+                json=payload,
+                timeout=15.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Razorpay order creation failed: {exc}",
+            ) from exc
+
+        return {
+            "provider": self.name,
+            "provider_payment_id": data["id"],
+            "razorpay_order_id": data["id"],
+            "razorpay_key_id": settings.RAZORPAY_KEY_ID,
+            "status": PaymentStatus.PENDING.value,
+            "is_sandbox": False,
+        }
+
+    def verify_checkout_signature(
+        self, razorpay_order_id: str, razorpay_payment_id: str, signature: str
+    ) -> bool:
+        expected = hmac.new(
+            settings.RAZORPAY_KEY_SECRET.encode("utf-8"),
+            f"{razorpay_order_id}|{razorpay_payment_id}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        return hmac.compare_digest(expected, signature)
+
+    def verify_webhook_signature(self, payload_bytes: bytes, signature: str) -> bool:
+        secret = settings.RAZORPAY_WEBHOOK_SECRET or settings.PAYMENT_WEBHOOK_SECRET
+        expected = hmac.new(
+            secret.encode("utf-8"),
+            payload_bytes,
+            hashlib.sha256,
+        ).hexdigest()
+        return hmac.compare_digest(expected, signature)
+
+    def refund(self, payment: Payment, amount: Decimal, reason: str) -> Dict[str, Any]:
+        raw = {}
+        try:
+            raw = json.loads(payment.raw_payload or "{}")
+        except json.JSONDecodeError:
+            raw = {}
+        rzp_payment_id = raw.get("razorpay_payment_id") or payment.provider_payment_id
+        amount_paise = int((amount * Decimal("100")).quantize(Decimal("1")))
+        try:
+            resp = httpx.post(
+                f"{self.base_url}/payments/{rzp_payment_id}/refund",
+                auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET),
+                json={"amount": amount_paise, "notes": {"reason": reason[:200]}},
+                timeout=15.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Razorpay refund failed: {exc}",
+            ) from exc
+
+        return {
+            "provider_refund_id": data.get("id", f"rzp_ref_{uuid.uuid4().hex[:12]}"),
+            "status": "succeeded",
+            "amount": float(amount),
+            "reason": reason,
+        }
+
+
 def get_payment_provider() -> PaymentProvider:
-    # Future providers (e.g., Stripe) can be plugged in via settings.PAYMENT_PROVIDER
+    if (
+        settings.PAYMENT_PROVIDER == "razorpay"
+        and settings.RAZORPAY_KEY_ID
+        and settings.RAZORPAY_KEY_SECRET
+    ):
+        return RazorpayPaymentProvider()
     return MockSandboxPaymentProvider()
 
 
@@ -108,12 +208,80 @@ class PaymentService:
             currency=order.currency,
             status=PaymentStatus.PENDING.value,
             idempotency_key=idempotency_key,
-            raw_payload=json.dumps({"sandbox": True, "created_at": now.isoformat()}),
+            raw_payload=json.dumps(
+                {
+                    "sandbox": res.get("is_sandbox", False),
+                    "razorpay_order_id": res.get("razorpay_order_id"),
+                    "razorpay_key_id": res.get("razorpay_key_id"),
+                    "created_at": now.isoformat(),
+                }
+            ),
         )
         db.add(payment)
         db.commit()
         db.refresh(payment)
         return payment
+
+    @staticmethod
+    def verify_razorpay_checkout(
+        db: Session,
+        order: Order,
+        buyer_id: str,
+        razorpay_order_id: str,
+        razorpay_payment_id: str,
+        razorpay_signature: str,
+    ) -> Order:
+        if order.buyer_id != buyer_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the winning buyer can verify this payment")
+
+        payment = db.scalar(
+            select(Payment).where(
+                Payment.order_id == order.id,
+                Payment.provider_payment_id == razorpay_order_id,
+            )
+        )
+        if not payment:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Razorpay payment record not found")
+
+        if payment.status == PaymentStatus.SUCCEEDED.value:
+            return order
+
+        provider = RazorpayPaymentProvider()
+        if not provider.verify_checkout_signature(razorpay_order_id, razorpay_payment_id, razorpay_signature):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Razorpay payment signature")
+
+        raw = {}
+        try:
+            raw = json.loads(payment.raw_payload or "{}")
+        except json.JSONDecodeError:
+            raw = {}
+        raw["razorpay_payment_id"] = razorpay_payment_id
+        raw["razorpay_signature"] = razorpay_signature
+        payment.raw_payload = json.dumps(raw)
+        payment.status = PaymentStatus.SUCCEEDED.value
+
+        order.status = OrderStatus.PAID.value
+        order.paid_at = datetime.now(timezone.utc)
+
+        NotificationService.create(
+            db=db,
+            user_id=order.buyer_id,
+            notif_type="payment_succeeded",
+            title="Payment confirmed",
+            message=f"Your Razorpay payment of ₹{order.amount:.2f} for order #{order.id[:8]} was confirmed.",
+            link="/orders",
+        )
+        NotificationService.create(
+            db=db,
+            user_id=order.seller_id,
+            notif_type="order_paid",
+            title="Order paid — ready to ship",
+            message=f"Buyer completed Razorpay payment for order #{order.id[:8]}. Please prepare shipment.",
+            link="/seller",
+        )
+        db.commit()
+        db.refresh(order)
+        return order
 
     @staticmethod
     def process_webhook_event(

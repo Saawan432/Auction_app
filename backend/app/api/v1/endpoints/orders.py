@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 import hashlib
 import hmac
 import json
@@ -19,6 +20,7 @@ from app.schemas.order import (
     CheckoutRequest,
     OrderResponse,
     PaymentResponse,
+    RazorpayVerifyRequest,
     RefundRequest,
     WebhookEventRequest,
 )
@@ -66,21 +68,72 @@ def initiate_checkout(
         shipping_address=payload.shipping_address,
         idempotency_key=payload.idempotency_key,
     )
-    return PaymentResponse.model_validate(payment)
+    resp = PaymentResponse.model_validate(payment)
+    if payment.provider == "razorpay":
+        try:
+            raw = json.loads(payment.raw_payload or "{}")
+            resp.razorpay_order_id = raw.get("razorpay_order_id") or payment.provider_payment_id
+            resp.razorpay_key_id = raw.get("razorpay_key_id") or settings.RAZORPAY_KEY_ID
+        except json.JSONDecodeError:
+            resp.razorpay_order_id = payment.provider_payment_id
+            resp.razorpay_key_id = settings.RAZORPAY_KEY_ID
+    return resp
+
+
+@router.post("/{order_id}/razorpay-verify", response_model=OrderResponse)
+def verify_razorpay_payment(
+    order_id: str,
+    payload: RazorpayVerifyRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    order = db.get(Order, order_id)
+    if not order:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+
+    updated = PaymentService.verify_razorpay_checkout(
+        db=db,
+        order=order,
+        buyer_id=current_user.id,
+        razorpay_order_id=payload.razorpay_order_id,
+        razorpay_payment_id=payload.razorpay_payment_id,
+        razorpay_signature=payload.razorpay_signature,
+    )
+    return OrderResponse.model_validate(updated)
 
 
 @router.post("/webhook/provider", response_model=OrderResponse)
 async def payment_webhook(
     request: Request,
     x_webhook_signature: str = Header(default=""),
+    x_razorpay_signature: str = Header(default=""),
     db: Session = Depends(get_db),
 ):
     raw_body = await request.body()
     provider = get_payment_provider()
-    if not provider.verify_webhook_signature(raw_body, x_webhook_signature):
+    signature = x_razorpay_signature or x_webhook_signature
+    if not provider.verify_webhook_signature(raw_body, signature):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid webhook signature")
 
-    data = WebhookEventRequest.model_validate(json.loads(raw_body.decode("utf-8")))
+    body_json = json.loads(raw_body.decode("utf-8"))
+    if "event" in body_json and "payload" in body_json:
+        entity = body_json.get("payload", {}).get("payment", {}).get("entity", {})
+        rzp_order_id = entity.get("order_id", "")
+        notes = entity.get("notes") or {}
+        order_id = notes.get("order_id", "")
+        event_name = body_json.get("event", "")
+        event_status = "succeeded" if event_name in ("payment.captured", "order.paid") else "failed"
+        amount = Decimal(str(entity.get("amount", 0))) / Decimal("100")
+        order = PaymentService.process_webhook_event(
+            db=db,
+            provider_payment_id=rzp_order_id,
+            order_id=order_id,
+            event_status=event_status,
+            amount=amount,
+        )
+        return OrderResponse.model_validate(order)
+
+    data = WebhookEventRequest.model_validate(body_json)
     order = PaymentService.process_webhook_event(
         db=db,
         provider_payment_id=data.provider_payment_id,

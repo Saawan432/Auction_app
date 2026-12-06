@@ -5,6 +5,7 @@ import { marketplaceApi } from '@/services/api';
 import { AppShell } from '@/layouts/AppShell';
 import { AuctionCard } from '@/components/AuctionCard';
 import { AISearchModal } from '@/components/AISearchModal';
+import { useMarketplaceWebSocket } from '@/hooks/useLiveSockets';
 
 const STATUS_TABS = [
   { key: 'live', label: 'Live Now' },
@@ -14,6 +15,7 @@ const STATUS_TABS = [
 ];
 
 export const HomePage: React.FC = () => {
+  useMarketplaceWebSocket();
   const [searchInput, setSearchInput] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
   const [category, setCategory] = useState('');

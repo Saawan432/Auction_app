@@ -90,6 +90,15 @@ export const authApi = {
 
   updateMe: (data: Partial<Pick<User, 'full_name' | 'phone' | 'bio' | 'location' | 'avatar_url'>>) =>
     apiClient.patch<User>('/auth/me', data).then((r) => r.data),
+
+  verifyEmail: (token: string) =>
+    apiClient.post<User>('/auth/verify-email', { token }).then((r) => r.data),
+
+  requestPasswordReset: (email: string) =>
+    apiClient.post<{ message: string }>('/auth/password-reset/request', { email }).then((r) => r.data),
+
+  confirmPasswordReset: (token: string, newPassword: string) =>
+    apiClient.post<{ message: string }>('/auth/password-reset/confirm', { token, new_password: newPassword }).then((r) => r.data),
 };
 
 export const marketplaceApi = {
@@ -125,8 +134,19 @@ export const sellerApi = {
   getMyListings: () => apiClient.get<AuctionSummary[]>('/seller/listings').then((r) => r.data),
   createListing: (data: Record<string, unknown>) =>
     apiClient.post<AuctionSummary>('/seller/listings', data).then((r) => r.data),
+  updateListing: (listingId: string, data: Record<string, unknown>) =>
+    apiClient.patch<AuctionSummary>(`/seller/listings/${listingId}`, data).then((r) => r.data),
   publishListing: (listingId: string) =>
     apiClient.post<AuctionSummary>(`/seller/listings/${listingId}/publish`).then((r) => r.data),
+  uploadImage: (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return apiClient
+      .post<{ url: string; filename: string; size: number }>('/seller/uploads', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data);
+  },
   getSellerOrders: () => apiClient.get<Order[]>('/seller/orders').then((r) => r.data),
   updateFulfillment: (orderId: string, data: { status: string; tracking_number?: string }) =>
     apiClient.patch<Order>(`/seller/orders/${orderId}/fulfillment`, data).then((r) => r.data),
@@ -136,8 +156,22 @@ export const ordersApi = {
   getMyOrders: () => apiClient.get<Order[]>('/orders').then((r) => r.data),
   initiateCheckout: (orderId: string, shippingAddress: string, idempotencyKey: string) =>
     apiClient
-      .post(`/orders/${orderId}/checkout`, { shipping_address: shippingAddress, idempotency_key: idempotencyKey })
+      .post<{
+        id: string;
+        order_id: string;
+        provider: string;
+        provider_payment_id?: string;
+        razorpay_order_id?: string;
+        razorpay_key_id?: string;
+        amount: number;
+        currency: string;
+        status: string;
+      }>(`/orders/${orderId}/checkout`, { shipping_address: shippingAddress, idempotency_key: idempotencyKey })
       .then((r) => r.data),
+  verifyRazorpay: (
+    orderId: string,
+    payload: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }
+  ) => apiClient.post<Order>(`/orders/${orderId}/razorpay-verify`, payload).then((r) => r.data),
   sandboxConfirm: (orderId: string) =>
     apiClient.post<Order>(`/orders/${orderId}/sandbox-confirm`).then((r) => r.data),
 };
@@ -200,4 +234,5 @@ export const adminApi = {
   reviewRiskSignal: (signalId: string, status: 'reviewed_safe' | 'escalated') =>
     apiClient.patch(`/admin/risk-signals/${signalId}`, { status }).then((r) => r.data),
   getAuditLogs: () => apiClient.get<Array<Record<string, unknown>>>('/admin/audit-logs').then((r) => r.data),
+  cancelAuction: (auctionId: string) => apiClient.post(`/admin/auctions/${auctionId}/cancel`).then((r) => r.data),
 };

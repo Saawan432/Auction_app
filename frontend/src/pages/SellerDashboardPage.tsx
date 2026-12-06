@@ -22,7 +22,9 @@ export const SellerDashboardPage: React.FC = () => {
   const [startingPrice, setStartingPrice] = useState('5000');
   const [reservePrice, setReservePrice] = useState('');
   const [minIncrement, setMinIncrement] = useState('250');
+  const [startsAt, setStartsAt] = useState('');
   const [durationHours, setDurationHours] = useState('48');
+  const [uploadingImg, setUploadingImg] = useState(false);
   const [aiBanner, setAiBanner] = useState('');
   const [priceEstimateMsg, setPriceEstimateMsg] = useState('');
   const [formError, setFormError] = useState('');
@@ -62,8 +64,8 @@ export const SellerDashboardPage: React.FC = () => {
 
   const createMutation = useMutation({
     mutationFn: (submitForPublish: boolean) => {
-      const now = new Date();
-      const ends = new Date(now.getTime() + Number(durationHours || 48) * 3600 * 1000);
+      const start = startsAt ? new Date(startsAt) : new Date();
+      const ends = new Date(start.getTime() + Number(durationHours || 48) * 3600 * 1000);
       const selectedCatId = categoryId || categoriesQuery.data?.[0]?.id;
       return sellerApi.createListing({
         title,
@@ -76,7 +78,7 @@ export const SellerDashboardPage: React.FC = () => {
         starting_price: parseFloat(startingPrice),
         reserve_price: reservePrice ? parseFloat(reservePrice) : null,
         min_increment: parseFloat(minIncrement),
-        starts_at: now.toISOString(),
+        starts_at: start.toISOString(),
         ends_at: ends.toISOString(),
         submit_for_publish: submitForPublish,
       });
@@ -231,10 +233,53 @@ export const SellerDashboardPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">Image URL</label>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">Image URL or Upload</label>
+                <div className="flex gap-2">
+                  <input
+                    value={imageUrl}
+                    onChange={(e) => setImageUrl(e.target.value)}
+                    className="flex-1 rounded-xl border border-slate-300 px-4 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                  <label className="cursor-pointer rounded-xl border border-slate-300 px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200">
+                    {uploadingImg ? 'Uploading...' : 'Upload'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        setUploadingImg(true);
+                        try {
+                          const res = await sellerApi.uploadImage(file);
+                          setImageUrl(res.url);
+                        } catch {
+                          setFormError('Image upload failed');
+                        } finally {
+                          setUploadingImg(false);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">Keywords (comma-separated)</label>
                 <input
-                  value={imageUrl}
-                  onChange={(e) => setImageUrl(e.target.value)}
+                  value={keywords}
+                  onChange={(e) => setKeywords(e.target.value)}
+                  placeholder="watch, vintage, luxury"
+                  className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">Start Time (Optional)</label>
+                <input
+                  type="datetime-local"
+                  value={startsAt}
+                  onChange={(e) => setStartsAt(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>

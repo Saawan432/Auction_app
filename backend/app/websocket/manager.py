@@ -32,8 +32,19 @@ class AuctionWebSocketManager:
                     del self._rooms[auction_id]
 
     async def broadcast_to_auction(self, auction_id: str, payload: Dict[str, Any]) -> None:
+        await self._broadcast_room(auction_id, payload)
+        if not auction_id.startswith("__"):
+            await self._broadcast_room("__marketplace__", payload)
+
+    async def broadcast_to_marketplace(self, payload: Dict[str, Any]) -> None:
+        await self._broadcast_room("__marketplace__", payload)
+
+    async def broadcast_to_user(self, user_id: str, payload: Dict[str, Any]) -> None:
+        await self._broadcast_room(f"__user__:{user_id}", payload)
+
+    async def _broadcast_room(self, room_key: str, payload: Dict[str, Any]) -> None:
         async with self._lock:
-            sockets = list(self._rooms.get(auction_id, set()))
+            sockets = list(self._rooms.get(room_key, set()))
 
         if not sockets:
             return
@@ -47,12 +58,12 @@ class AuctionWebSocketManager:
 
         if stale:
             async with self._lock:
-                room = self._rooms.get(auction_id)
+                room = self._rooms.get(room_key)
                 if room:
                     for ws in stale:
                         room.discard(ws)
                     if not room:
-                        del self._rooms[auction_id]
+                        del self._rooms[room_key]
 
 
 ws_manager = AuctionWebSocketManager()

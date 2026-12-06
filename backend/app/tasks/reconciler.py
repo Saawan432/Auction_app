@@ -22,6 +22,11 @@ async def run_auction_reconciler(interval_seconds: int = 15) -> None:
 
             for evt in events:
                 await ws_manager.broadcast_to_auction(evt["auction_id"], evt)
+                if evt.get("winner_id"):
+                    await ws_manager.broadcast_to_user(
+                        evt["winner_id"],
+                        {"type": "notification_created", "auction_id": evt["auction_id"]},
+                    )
         except asyncio.CancelledError:
             break
         except Exception as exc:

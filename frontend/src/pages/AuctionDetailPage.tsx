@@ -79,9 +79,18 @@ export const AuctionDetailPage: React.FC = () => {
     },
   });
 
+  const [reportNotice, setReportNotice] = useState('');
   const reportMutation = useMutation({
-    mutationFn: (reason: string) =>
-      marketplaceApi.reportAuction({ auction_id: id, reason, details: 'Reported from auction detail page' }),
+    mutationFn: ({ reason, details }: { reason: string; details: string }) =>
+      marketplaceApi.reportAuction({ auction_id: id, reason, details }),
+    onSuccess: () => {
+      setReportNotice('Report submitted for administrator review.');
+      window.setTimeout(() => setReportNotice(''), 5000);
+    },
+    onError: () => {
+      setReportNotice('Failed to submit report. Please try again.');
+      window.setTimeout(() => setReportNotice(''), 5000);
+    },
   });
 
   const auction = detailQuery.data;
@@ -283,6 +292,12 @@ export const AuctionDetailPage: React.FC = () => {
                 </p>
               )}
 
+              {reportNotice && (
+                <div className="mt-3 rounded-xl bg-indigo-50 p-3 text-xs font-semibold text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300">
+                  {reportNotice}
+                </div>
+              )}
+
               {isWinning && auction.status === 'live' && (
                 <div className="mt-3 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
                   <CheckCircle2 className="h-4 w-4" />
@@ -412,13 +427,29 @@ export const AuctionDetailPage: React.FC = () => {
         isOpen={reportOpen}
         onDidDismiss={() => setReportOpen(false)}
         header="Report Listing"
-        message="Flag this auction for administrator review?"
+        message="Provide a reason and details for administrator review."
+        inputs={[
+          {
+            name: 'reason',
+            type: 'text',
+            placeholder: 'Reason (e.g., Counterfeit, Shill bidding)',
+            value: 'Suspicious listing or bidding activity',
+          },
+          {
+            name: 'details',
+            type: 'textarea',
+            placeholder: 'Additional details...',
+          },
+        ]}
         buttons={[
           { text: 'Cancel', role: 'cancel' },
           {
-            text: 'Report Suspicious Activity',
-            handler: () => {
-              reportMutation.mutate('Suspicious listing or bidding activity');
+            text: 'Submit Report',
+            handler: (data: { reason?: string; details?: string }) => {
+              reportMutation.mutate({
+                reason: data?.reason?.trim() || 'Suspicious listing or bidding activity',
+                details: data?.details?.trim() || 'Reported from auction detail page',
+              });
             },
           },
         ]}

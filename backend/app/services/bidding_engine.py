@@ -292,6 +292,24 @@ class BiddingEngine:
                 }
             )
 
-        if scheduled or expired:
+        # 3. Expire overdue pending-payment orders
+        overdue_orders = db.scalars(
+            select(Order).where(
+                Order.status == OrderStatus.PENDING_PAYMENT.value,
+                Order.payment_deadline <= now,
+            )
+        ).all()
+        for o in overdue_orders:
+            o.status = OrderStatus.EXPIRED.value
+            NotificationService.create(
+                db=db,
+                user_id=o.buyer_id,
+                notif_type="order_expired",
+                title="Order payment expired",
+                message=f"Payment deadline passed for order #{o.id[:8]}.",
+                link="/orders",
+            )
+
+        if scheduled or expired or overdue_orders:
             db.commit()
         return events

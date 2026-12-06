@@ -1,10 +1,12 @@
 import React from 'react';
+import { useHistory } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCheck } from 'lucide-react';
 import { notificationsApi } from '@/services/api';
 import { AppShell } from '@/layouts/AppShell';
 
 export const NotificationsPage: React.FC = () => {
+  const history = useHistory();
   const queryClient = useQueryClient();
   const notifQuery = useQuery({ queryKey: ['notifications'], queryFn: notificationsApi.list });
 
@@ -45,7 +47,10 @@ export const NotificationsPage: React.FC = () => {
           {notifQuery.data?.map((n) => (
             <div
               key={n.id}
-              onClick={() => !n.is_read && markOneMutation.mutate(n.id)}
+              onClick={() => {
+                if (!n.is_read) markOneMutation.mutate(n.id);
+                if (n.link) history.push(n.link);
+              }}
               className={`cursor-pointer rounded-2xl border p-4 transition ${
                 n.is_read
                   ? 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
