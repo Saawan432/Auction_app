@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from pydantic import field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -20,7 +21,7 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     API_V1_PREFIX: str = "/api/v1"
     FRONTEND_URL: str = "http://localhost:5173"
-    BACKEND_CORS_ORIGINS: List[str] = [
+    BACKEND_CORS_ORIGINS: Annotated[List[str], NoDecode] = [
         "http://localhost:5173",
         "http://localhost:8100",
         "capacitor://localhost",
@@ -32,7 +33,10 @@ class Settings(BaseSettings):
     @classmethod
     def assemble_cors_origins(cls, v):
         if isinstance(v, str):
-            return [i.strip() for i in v.split(",") if i.strip()]
+            stripped = v.strip()
+            if stripped.startswith("["):
+                return json.loads(stripped)
+            return [i.strip() for i in stripped.split(",") if i.strip()]
         return v
 
     # Database (PostgreSQL in Docker/Prod, SQLite fallback if explicitly configured for local zero-infra dev)
