@@ -28,6 +28,7 @@ class Settings(BaseSettings):
         "http://localhost",
         "https://localhost",
     ]
+    BACKEND_CORS_ORIGIN_REGEX: Optional[str] = r"^https://.*\.vercel\.app$"
 
     @field_validator("BACKEND_CORS_ORIGINS", mode="before")
     @classmethod
