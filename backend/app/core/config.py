@@ -38,6 +38,16 @@ class Settings(BaseSettings):
     # Database (PostgreSQL in Docker/Prod, SQLite fallback if explicitly configured for local zero-infra dev)
     DATABASE_URL: str = "sqlite:///./auction_dev.db"
 
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, v):
+        if isinstance(v, str):
+            if v.startswith("postgres://"):
+                return v.replace("postgres://", "postgresql+psycopg://", 1)
+            if v.startswith("postgresql://"):
+                return v.replace("postgresql://", "postgresql+psycopg://", 1)
+        return v
+
     # Redis
     REDIS_URL: Optional[str] = None
 
